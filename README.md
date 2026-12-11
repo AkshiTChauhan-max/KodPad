@@ -15,7 +15,10 @@ several MB log or data file opens at once and scrolls smoothly.
   .php, .java, .kt, .py, .c, .cpp, .sh, .xml, .yml, .toml, .ini,
   .log, .csv, .sql and any other extension. Binary files like .key,
   .dat, .msd and .jks also open as text, with a warning.
-- Word wrap, line numbers, dark and light mode, syntax highlighting
+- Word wrap, line numbers, syntax highlighting
+- Four themes (dark, AMOLED, Dracula, light) and accent colours
+- Welcome screen with recent files, status bar chips, file-type tab
+  colours, minimap for long files, quick actions above the keyboard
 - Find and replace, with regex support and match highlighting
 - Auto-indent, indent/outdent, comment toggle
 - Undo and redo, go to line, duplicate and delete line

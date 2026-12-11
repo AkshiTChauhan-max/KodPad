@@ -70,7 +70,13 @@ public class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     private LinearLayout root, topBar, tabBar, findBar, bottomBar, pageBar;
+    private LinearLayout statusBar, quickBar, welcome;
+    private FrameLayout mainArea;
+    private MinimapView minimap;
+    private String themeName = "dark";
+    private int accentChoice;
     private TextView pageLabel;
+    private TextView statusLnChip;
     private TextView fileLabel, subLabel, findCount;
     private static class Tab {
         Uri uri;
@@ -144,7 +150,9 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences("kodpad", MODE_PRIVATE);
-        dark = prefs.getBoolean("dark", true);
+        themeName = prefs.getString("theme", "dark");
+        accentChoice = prefs.getInt("accent", 0);
+        dark = !themeName.equals("light");
         wrap = prefs.getBoolean("wrap", true);
         lineNumbers = prefs.getBoolean("lineNumbers", true);
         highlight = prefs.getBoolean("highlight", true);
@@ -291,7 +299,12 @@ public class MainActivity extends Activity {
 
         findBar = new LinearLayout(this);
         findBar.setOrientation(LinearLayout.VERTICAL);
-        findBar.setPadding(dp(10), dp(6), dp(10), dp(6));
+        findBar.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams findLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        findLp.setMargins(dp(12), dp(8), dp(12), dp(4));
+        findBar.setLayoutParams(findLp);
         findBar.setVisibility(View.GONE);
         LinearLayout row1 = new LinearLayout(this);
         row1.setGravity(Gravity.CENTER_VERTICAL);
@@ -345,7 +358,29 @@ public class MainActivity extends Activity {
         editor.setPadding(dp(12), dp(8), dp(12), dp(48));
         editor.onSelectionMoved = this::updateStatus;
         editorHolder = new FrameLayout(this);
-        root.addView(editorHolder, new LinearLayout.LayoutParams(
+        mainArea = new FrameLayout(this);
+        mainArea.addView(editorHolder, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        minimap = new MinimapView(this);
+        FrameLayout.LayoutParams minimapLp = new FrameLayout.LayoutParams(
+                dp(38), ViewGroup.LayoutParams.MATCH_PARENT);
+        minimapLp.gravity = Gravity.END;
+        minimap.setLayoutParams(minimapLp);
+        minimap.setVisibility(View.GONE);
+        minimap.onScrub = () -> {
+            if (editorScroll != null) {
+                int range = Math.max(0, editor.getHeight()
+                        - editorScroll.getHeight());
+                editorScroll.scrollTo(0, (int) (range * minimap.scrubFraction));
+            }
+        };
+        mainArea.addView(minimap);
+        welcome = buildWelcome();
+        mainArea.addView(welcome, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(mainArea, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         rebuildEditorContainer();
         editor.addTextChangedListener(new TextWatcher() {
@@ -412,6 +447,43 @@ public class MainActivity extends Activity {
         pageBar.addView(btn("Next ›", false, v -> nextPage()));
         root.addView(pageBar);
 
+        quickBar = new LinearLayout(this);
+        quickBar.setOrientation(LinearLayout.HORIZONTAL);
+        quickBar.setGravity(Gravity.CENTER_VERTICAL);
+        quickBar.setPadding(dp(10), dp(4), dp(10), dp(4));
+        quickBar.setVisibility(View.GONE);
+        String[][] quickActions = {
+                {"Comment", "comment"}, {"Indent", "indent"},
+                {"Outdent", "outdent"}, {"Duplicate", "dup"},
+                {"Select all", "all"}};
+        for (String[] action : quickActions) {
+            Button b = btn(action[0], false, v -> {
+                switch (action[1]) {
+                    case "comment": toggleComment(); break;
+                    case "indent": indentSelection(false); break;
+                    case "outdent": indentSelection(true); break;
+                    case "dup": duplicateLine(); break;
+                    case "all": editor.selectAll(); break;
+                    default: break;
+                }
+            });
+            b.setTextSize(13.5f);
+            quickBar.addView(b);
+        }
+        HorizontalScrollView quickScroll = new HorizontalScrollView(this);
+        quickScroll.setHorizontalScrollBarEnabled(false);
+        quickScroll.addView(quickBar);
+        root.addView(quickScroll);
+
+        statusBar = new LinearLayout(this);
+        statusBar.setOrientation(LinearLayout.HORIZONTAL);
+        statusBar.setGravity(Gravity.CENTER_VERTICAL);
+        statusBar.setPadding(dp(8), dp(4), dp(8), dp(4));
+        HorizontalScrollView statusScroll = new HorizontalScrollView(this);
+        statusScroll.setHorizontalScrollBarEnabled(false);
+        statusScroll.addView(statusBar);
+        root.addView(statusScroll);
+
         View bottomDivider = new View(this);
         bottomDivider.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.6f))));
@@ -449,6 +521,15 @@ public class MainActivity extends Activity {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         root.addView(bottomBar);
 
+        root.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+            android.graphics.Rect visible = new android.graphics.Rect();
+            root.getWindowVisibleDisplayFrame(visible);
+            int hidden = root.getRootView().getHeight() - visible.bottom;
+            boolean keyboard = hidden > dp(160);
+            quickBar.setVisibility(keyboard && welcome.getVisibility() != View.VISIBLE
+                    ? View.VISIBLE : View.GONE);
+            updateMinimap();
+        });
         setContentView(root);
     }
 
@@ -460,25 +541,63 @@ public class MainActivity extends Activity {
     }
 
     private void applyTheme() {
-        if (dark) {
-            cBg = 0xFF0E0E12; cEditorBg = 0xFF0E0E12; cSurface = 0xFF0E0E12;
-            cAlt = 0xFF23232C; cText = 0xFFE8E8EC; cMuted = 0xFF8A8A96;
-            cAccent = 0xFF2DD4BF; cGutter = 0xFF0E0E12; cLineNo = 0xFF6E6E7A;
-            cDivider = 0xFF26262F; cCurrentLine = 0xFF191922;
-            cKeyword = 0xFFC084FC; cString = 0xFF86EFAC; cComment = 0xFF64748B;
-            cNumber = 0xFFF472B6; cTag = 0xFF38BDF8;
-        } else {
-            cBg = 0xFFFFFFFF; cEditorBg = 0xFFFFFFFF; cSurface = 0xFFFFFFFF;
-            cAlt = 0xFFEEF0F3; cText = 0xFF17171C; cMuted = 0xFF6B7280;
-            cAccent = 0xFF0D9488; cGutter = 0xFFFFFFFF; cLineNo = 0xFF9CA3AF;
-            cDivider = 0xFFE5E7EB; cCurrentLine = 0xFFF3F4F6;
-            cKeyword = 0xFF7C3AED; cString = 0xFF15803D; cComment = 0xFF94A3B8;
-            cNumber = 0xFFDB2777; cTag = 0xFF0369A1;
+        switch (themeName) {
+            case "amoled":
+                cBg = 0xFF000000; cEditorBg = 0xFF000000; cSurface = 0xFF000000;
+                cAlt = 0xFF1A1A1A; cText = 0xFFF2F2F2; cMuted = 0xFF9A9A9A;
+                cAccent = 0xFF7DD3FC; cGutter = 0xFF000000; cLineNo = 0xFF666666;
+                cDivider = 0xFF222222; cCurrentLine = 0xFF111111;
+                cKeyword = 0xFFC084FC; cString = 0xFF86EFAC; cComment = 0xFF64748B;
+                cNumber = 0xFFF472B6; cTag = 0xFF38BDF8;
+                break;
+            case "dracula":
+                cBg = 0xFF282A36; cEditorBg = 0xFF282A36; cSurface = 0xFF282A36;
+                cAlt = 0xFF3A3D4E; cText = 0xFFF8F8F2; cMuted = 0xFF9AA0B5;
+                cAccent = 0xFFFF79C6; cGutter = 0xFF282A36; cLineNo = 0xFF6272A4;
+                cDivider = 0xFF44475A; cCurrentLine = 0xFF343746;
+                cKeyword = 0xFFFF79C6; cString = 0xFFF1FA8C; cComment = 0xFF6272A4;
+                cNumber = 0xFFBD93F9; cTag = 0xFF8BE9FD;
+                break;
+            case "light":
+                cBg = 0xFFFFFFFF; cEditorBg = 0xFFFFFFFF; cSurface = 0xFFFFFFFF;
+                cAlt = 0xFFEEF0F3; cText = 0xFF17171C; cMuted = 0xFF6B7280;
+                cAccent = 0xFF0D9488; cGutter = 0xFFFFFFFF; cLineNo = 0xFF9CA3AF;
+                cDivider = 0xFFE5E7EB; cCurrentLine = 0xFFF3F4F6;
+                cKeyword = 0xFF7C3AED; cString = 0xFF15803D; cComment = 0xFF94A3B8;
+                cNumber = 0xFFDB2777; cTag = 0xFF0369A1;
+                break;
+            default:
+                cBg = 0xFF0E0E12; cEditorBg = 0xFF0E0E12; cSurface = 0xFF0E0E12;
+                cAlt = 0xFF23232C; cText = 0xFFE8E8EC; cMuted = 0xFF8A8A96;
+                cAccent = 0xFF2DD4BF; cGutter = 0xFF0E0E12; cLineNo = 0xFF6E6E7A;
+                cDivider = 0xFF26262F; cCurrentLine = 0xFF191922;
+                cKeyword = 0xFFC084FC; cString = 0xFF86EFAC; cComment = 0xFF64748B;
+                cNumber = 0xFFF472B6; cTag = 0xFF38BDF8;
+                break;
         }
+        int[] accents = {0, 0xFF38BDF8, 0xFFC084FC, 0xFFF472B6, 0xFFFBBF24};
+        if (accentChoice > 0 && accentChoice < accents.length) {
+            cAccent = accents[accentChoice];
+        }
+        dark = !themeName.equals("light");
         root.setBackgroundColor(cBg);
         topBar.setBackgroundColor(cSurface);
         tabBar.setBackgroundColor(cSurface);
-        findBar.setBackgroundColor(cSurface);
+        GradientDrawable findBg = new GradientDrawable();
+        findBg.setColor(dark ? 0xFF17171F : 0xFFFFFFFF);
+        if (themeName.equals("dracula")) findBg.setColor(0xFF343746);
+        findBg.setCornerRadius(dp(18));
+        findBg.setStroke(Math.max(1, dp(0.6f)), cDivider);
+        findBar.setBackground(findBg);
+        if (statusBar != null) statusBar.setBackgroundColor(cSurface);
+        if (quickBar != null) quickBar.setBackgroundColor(cSurface);
+        if (welcome != null) refreshWelcome();
+        if (minimap != null) {
+            minimap.viewColor = cAccent;
+            minimap.barColor = cDivider;
+            minimap.invalidate();
+        }
+        rebuildStatusBar();
         bottomBar.setBackgroundColor(cSurface);
         if (pageBar != null) pageBar.setBackgroundColor(cSurface);
         fileLabel.setTextColor(cText);
@@ -554,6 +673,8 @@ public class MainActivity extends Activity {
         editor.invalidate();
         prefs.edit()
                 .putBoolean("dark", dark)
+                .putString("theme", themeName)
+                .putInt("accent", accentChoice)
                 .putBoolean("wrap", wrap)
                 .putBoolean("lineNumbers", lineNumbers)
                 .putBoolean("highlight", highlight)
@@ -564,6 +685,9 @@ public class MainActivity extends Activity {
     private void updateLabels() {
         fileLabel.setText(currentName);
         rebuildTabBar();
+        rebuildStatusBar();
+        updateWelcome();
+        updateMinimap();
         updateStatus();
     }
 
@@ -660,6 +784,16 @@ public class MainActivity extends Activity {
             chip.setGravity(Gravity.CENTER_VERTICAL);
             chip.setPadding(dp(12), dp(5), dp(4), dp(5));
             chip.setBackground(rounded(active ? cAlt : cBg));
+            View dot = new View(this);
+            GradientDrawable dotBg = new GradientDrawable();
+            dotBg.setShape(GradientDrawable.OVAL);
+            dotBg.setColor(tabColor(name));
+            dot.setBackground(dotBg);
+            LinearLayout.LayoutParams dotLp =
+                    new LinearLayout.LayoutParams(dp(8), dp(8));
+            dotLp.setMargins(0, 0, dp(7), 0);
+            dot.setLayoutParams(dotLp);
+            chip.addView(dot);
             TextView label = new TextView(this);
             label.setText(name + (tabDirty ? "  •" : ""));
             label.setTextSize(13.5f);
@@ -697,9 +831,11 @@ public class MainActivity extends Activity {
         int[] starts = editor.lineStarts();
         int line = TextOps.lineOf(starts, sel);
         int col = sel - starts[line - 1] + 1;
-        subLabel.setText(TextOps.languageOf(currentName)
-                + "   Ln " + (line + (paged ? pageStartLine : 0))
-                + ", Col " + col);
+        String where = "Ln " + (line + (paged ? pageStartLine : 0))
+                + ", Col " + col;
+        subLabel.setText(TextOps.languageOf(currentName) + "   " + where);
+        if (statusLnChip != null) statusLnChip.setText(where);
+        updateMinimap();
     }
 
     private void toast(String msg) {
@@ -712,6 +848,319 @@ public class MainActivity extends Activity {
         @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
         @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
         @Override public void afterTextChanged(Editable s) { r.run(); }
+    }
+
+    private int tabColor(String name) {
+        switch (TextOps.extOf(name)) {
+            case "php": return 0xFF818CF8;
+            case "css": return 0xFF38BDF8;
+            case "html": case "htm": return 0xFFF97316;
+            case "js": case "ts": return 0xFFFACC15;
+            case "json": return 0xFFFBBF24;
+            case "py": return 0xFF4ADE80;
+            case "java": case "kt": case "kts": return 0xFFF472B6;
+            case "md": return 0xFF94A3B8;
+            case "xml": case "yml": case "yaml": return 0xFF2DD4BF;
+            default: return cAccent;
+        }
+    }
+
+    private TextView statusChip(String text, boolean accent, Runnable action) {
+        TextView chip = new TextView(this);
+        chip.setText(text);
+        chip.setTextSize(12);
+        chip.setSingleLine(true);
+        chip.setTextColor(accent ? cAccent : cText);
+        chip.setBackground(rounded(cAlt));
+        chip.setPadding(dp(10), dp(4), dp(10), dp(4));
+        if (action != null) chip.setOnClickListener(v -> action.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, 0, dp(6), 0);
+        chip.setLayoutParams(lp);
+        return chip;
+    }
+
+    private void rebuildStatusBar() {
+        if (statusBar == null) return;
+        statusBar.removeAllViews();
+        statusLnChip = statusChip("Ln 1, Col 1", false, this::goToLine);
+        statusBar.addView(statusLnChip);
+        statusBar.addView(statusChip(encoding + (hasBom ? " + BOM" : ""), false,
+                this::showEncoding));
+        statusBar.addView(statusChip(lineEndingName(currentFullText()), false,
+                this::showEncoding));
+        statusBar.addView(statusChip(wrap ? "Wrap on" : "Wrap off", wrap, () -> {
+            wrap = !wrap;
+            applySettings();
+            rebuildStatusBar();
+        }));
+        statusBar.addView(statusChip(TextOps.languageOf(currentName), false, null));
+        if (paged) {
+            int page = pageStartLine / 300 + 1;
+            int pages = Math.max(1, (totalLines + 299) / 300);
+            statusBar.addView(statusChip("Page " + page + "/" + pages, true,
+                    this::goToPage));
+        }
+    }
+
+    private void updateMinimap() {
+        if (minimap == null || editor == null) return;
+        int[] starts = editor.lineStarts();
+        boolean show = starts.length > 60
+                && welcome.getVisibility() != View.VISIBLE;
+        minimap.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (!show) return;
+        int[] lengths = new int[starts.length];
+        CharSequence text = editor.getText();
+        for (int i = 0; i < starts.length; i++) {
+            int end = i + 1 < starts.length ? starts[i + 1] : text.length();
+            lengths[i] = Math.max(0, end - starts[i]);
+        }
+        minimap.lineLengths = lengths;
+        if (editorScroll != null && editor.getHeight() > 0) {
+            minimap.viewTop = (float) editorScroll.getScrollY()
+                    / editor.getHeight();
+            minimap.viewHeight = (float) editorScroll.getHeight()
+                    / editor.getHeight();
+        } else {
+            minimap.viewTop = 0f;
+            minimap.viewHeight = 1f;
+        }
+        minimap.invalidate();
+    }
+
+    private LinearLayout buildWelcome() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setPadding(dp(36), dp(48), dp(36), dp(24));
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.ic_launcher_foreground);
+        LinearLayout.LayoutParams logoLp =
+                new LinearLayout.LayoutParams(dp(96), dp(96));
+        logoLp.setMargins(0, 0, 0, dp(14));
+        logo.setLayoutParams(logoLp);
+        box.addView(logo);
+        TextView title = new TextView(this);
+        title.setText("KodPad");
+        title.setTextSize(32);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setGravity(Gravity.CENTER);
+        box.addView(title);
+        TextView tagline = new TextView(this);
+        tagline.setText("Small editor, big files");
+        tagline.setTextSize(14);
+        tagline.setGravity(Gravity.CENTER);
+        tagline.setPadding(0, dp(4), 0, dp(28));
+        box.addView(tagline);
+        Button newBtn = new Button(this);
+        newBtn.setText("New file");
+        newBtn.setAllCaps(false);
+        newBtn.setTextSize(16);
+        newBtn.setOnClickListener(v -> showTemplates());
+        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
+        btnLp.setMargins(0, 0, 0, dp(12));
+        newBtn.setLayoutParams(btnLp);
+        box.addView(newBtn);
+        Button openBtn = new Button(this);
+        openBtn.setText("Open file");
+        openBtn.setAllCaps(false);
+        openBtn.setTextSize(16);
+        openBtn.setOnClickListener(v -> pickOpenFile());
+        openBtn.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
+        box.addView(openBtn);
+        TextView recentHead = new TextView(this);
+        recentHead.setText("RECENT");
+        recentHead.setTextSize(11);
+        recentHead.setTypeface(Typeface.DEFAULT_BOLD);
+        recentHead.setLetterSpacing(0.12f);
+        recentHead.setPadding(0, dp(26), 0, dp(8));
+        box.addView(recentHead);
+        LinearLayout recentBox = new LinearLayout(this);
+        recentBox.setOrientation(LinearLayout.VERTICAL);
+        recentBox.setTag("recentBox");
+        box.addView(recentBox, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        box.setTag(new Object[]{title, tagline, newBtn, openBtn, recentHead});
+        return box;
+    }
+
+    private void refreshWelcome() {
+        if (welcome == null) return;
+        welcome.setBackgroundColor(cBg);
+        Object[] parts = (Object[]) welcome.getTag();
+        ((TextView) parts[0]).setTextColor(cText);
+        ((TextView) parts[1]).setTextColor(cMuted);
+        Button newBtn = (Button) parts[2];
+        newBtn.setBackground(rounded(cAccent));
+        newBtn.setTextColor(0xFF0E0E12);
+        Button openBtn = (Button) parts[3];
+        openBtn.setBackground(rounded(cAlt));
+        openBtn.setTextColor(cText);
+        ((TextView) parts[4]).setTextColor(cAccent);
+        LinearLayout recentBox = (LinearLayout) welcome.findViewWithTag("recentBox");
+        recentBox.removeAllViews();
+        List<String> entries = recentEntries();
+        if (entries.isEmpty()) {
+            TextView none = new TextView(this);
+            none.setText("No recent files yet");
+            none.setTextColor(cMuted);
+            none.setTextSize(13.5f);
+            recentBox.addView(none);
+        }
+        for (int i = 0; i < Math.min(4, entries.size()); i++) {
+            String entry = entries.get(i);
+            String name = entry.substring(0, entry.indexOf('\t'));
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.HORIZONTAL);
+            card.setGravity(Gravity.CENTER_VERTICAL);
+            card.setPadding(dp(14), dp(12), dp(14), dp(12));
+            GradientDrawable cardBg = new GradientDrawable();
+            cardBg.setColor(dark ? 0xFF17171F : 0xFFF7F7F9);
+            cardBg.setCornerRadius(dp(14));
+            cardBg.setStroke(Math.max(1, dp(0.6f)), cDivider);
+            card.setBackground(cardBg);
+            View dot = new View(this);
+            GradientDrawable dotBg = new GradientDrawable();
+            dotBg.setShape(GradientDrawable.OVAL);
+            dotBg.setColor(tabColor(name));
+            dot.setBackground(dotBg);
+            LinearLayout.LayoutParams dotLp =
+                    new LinearLayout.LayoutParams(dp(10), dp(10));
+            dotLp.setMargins(0, 0, dp(12), 0);
+            dot.setLayoutParams(dotLp);
+            card.addView(dot);
+            TextView label = new TextView(this);
+            label.setText(name);
+            label.setTextSize(15);
+            label.setTextColor(cText);
+            label.setSingleLine(true);
+            card.addView(label);
+            card.setOnClickListener(v -> openUri(
+                    Uri.parse(entry.substring(entry.indexOf('\t') + 1))));
+            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            cardLp.setMargins(0, 0, 0, dp(8));
+            recentBox.addView(card, cardLp);
+        }
+    }
+
+    private void updateWelcome() {
+        if (welcome == null) return;
+        boolean show = tabs.size() == 1 && currentUri == null && !dirty
+                && editor.getText().length() == 0;
+        welcome.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (show) refreshWelcome();
+    }
+
+    private void showThemes() {
+        Dialog dialog = new Dialog(this);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(dark ? 0xFF17171F : 0xFFFFFFFF);
+        bg.setCornerRadius(dp(18));
+        bg.setStroke(Math.max(1, dp(0.6f)), cDivider);
+        card.setBackground(bg);
+        card.setPadding(dp(18), dp(16), dp(18), dp(18));
+        TextView head = new TextView(this);
+        head.setText("THEME");
+        head.setTextSize(11);
+        head.setTypeface(Typeface.DEFAULT_BOLD);
+        head.setLetterSpacing(0.12f);
+        head.setTextColor(cAccent);
+        card.addView(head);
+        String[][] themes = {
+                {"dark", "KodPad Dark"}, {"amoled", "AMOLED"},
+                {"dracula", "Dracula"}, {"light", "Light"}};
+        int[] themeBg = {0xFF0E0E12, 0xFF000000, 0xFF282A36, 0xFFFFFFFF};
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, dp(12), 0, dp(6));
+        for (int i = 0; i < themes.length; i++) {
+            final String name = themes[i][0];
+            LinearLayout cell = new LinearLayout(this);
+            cell.setOrientation(LinearLayout.VERTICAL);
+            cell.setGravity(Gravity.CENTER_HORIZONTAL);
+            View preview = new View(this);
+            GradientDrawable previewBg = new GradientDrawable();
+            previewBg.setColor(themeBg[i]);
+            previewBg.setCornerRadius(dp(12));
+            previewBg.setStroke(dp(2), themeName.equals(name)
+                    ? cAccent : cDivider);
+            preview.setBackground(previewBg);
+            preview.setLayoutParams(new LinearLayout.LayoutParams(dp(58), dp(76)));
+            cell.addView(preview);
+            TextView label = new TextView(this);
+            label.setText(themes[i][1]);
+            label.setTextSize(11.5f);
+            label.setTextColor(cText);
+            label.setGravity(Gravity.CENTER);
+            label.setPadding(0, dp(6), 0, 0);
+            cell.addView(label);
+            cell.setOnClickListener(v -> {
+                themeName = name;
+                applyTheme();
+                applySettings();
+                dialog.dismiss();
+                showThemes();
+            });
+            LinearLayout.LayoutParams cellLp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            row.addView(cell, cellLp);
+        }
+        card.addView(row);
+        TextView accentHead = new TextView(this);
+        accentHead.setText("ACCENT");
+        accentHead.setTextSize(11);
+        accentHead.setTypeface(Typeface.DEFAULT_BOLD);
+        accentHead.setLetterSpacing(0.12f);
+        accentHead.setTextColor(cAccent);
+        accentHead.setPadding(0, dp(14), 0, dp(10));
+        card.addView(accentHead);
+        LinearLayout accentRow = new LinearLayout(this);
+        accentRow.setOrientation(LinearLayout.HORIZONTAL);
+        int[] accentColors = {0xFF2DD4BF, 0xFF38BDF8, 0xFFC084FC,
+                0xFFF472B6, 0xFFFBBF24};
+        for (int i = 0; i < accentColors.length; i++) {
+            final int choice = i;
+            View circle = new View(this);
+            GradientDrawable circleBg = new GradientDrawable();
+            circleBg.setShape(GradientDrawable.OVAL);
+            circleBg.setColor(accentColors[i]);
+            if (accentChoice == choice) {
+                circleBg.setStroke(dp(3), cText);
+            }
+            circle.setBackground(circleBg);
+            LinearLayout.LayoutParams circleLp =
+                    new LinearLayout.LayoutParams(dp(36), dp(36));
+            circleLp.setMargins(0, 0, dp(14), 0);
+            circle.setLayoutParams(circleLp);
+            circle.setOnClickListener(v -> {
+                accentChoice = choice;
+                applyTheme();
+                applySettings();
+                dialog.dismiss();
+                showThemes();
+            });
+            accentRow.addView(circle);
+        }
+        card.addView(accentRow);
+        dialog.setContentView(card);
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(
+                    new android.graphics.drawable.ColorDrawable(0x00000000));
+            dialog.getWindow().setLayout(
+                    (int) (getResources().getDisplayMetrics().widthPixels * 0.9f),
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        dialog.show();
     }
 
     private interface SheetAction { void run(int index); }
@@ -930,6 +1379,7 @@ public class MainActivity extends Activity {
 
         addSection(list, "VIEW", false);
         addToggleRow(list, R.drawable.ic_moon, "Dark mode", dark, on -> {
+            themeName = on ? "dark" : "light";
             dark = on;
             applyTheme();
             applySettings();
@@ -972,6 +1422,9 @@ public class MainActivity extends Activity {
         fontRow.addView(smaller);
         fontRow.addView(bigger);
         list.addView(fontRow);
+
+        addActionRow(list, dialog, R.drawable.ic_moon, "Theme & accent",
+                this::showThemes);
 
         addSection(list, "MORE", false);
         addActionRow(list, dialog, R.drawable.ic_info, "File info", this::fileInfo);
@@ -1024,7 +1477,7 @@ public class MainActivity extends Activity {
 
     private void about() {
         new AlertDialog.Builder(this)
-                .setTitle("KodPad 1.0")
+                .setTitle("KodPad 1.1")
                 .setMessage("A tiny code & text editor.\n\n"
                         + "Edits any text/code file: .txt .md .html .css .js .json .php "
                         + ".java .kt .py .c .cpp .sh .xml .yml .toml .ini .log .csv .sql "

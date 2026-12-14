@@ -57,7 +57,7 @@ aapt2 link \
   --manifest AndroidManifest.xml \
   --java build/gen \
   --min-sdk-version 26 --target-sdk-version 34 \
-  --version-code 2 --version-name 1.1 \
+  --version-code 3 --version-name 1.2 \
   --auto-add-overlay \
   build/res.zip
 

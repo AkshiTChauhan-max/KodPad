@@ -18,7 +18,8 @@ several MB log or data file opens at once and scrolls smoothly.
 - Word wrap, line numbers, syntax highlighting
 - Four themes (dark, AMOLED, Dracula, light) and accent colours
 - Welcome screen with recent files, status bar chips, file-type tab
-  colours, minimap for long files, quick actions above the keyboard
+  colours, optional minimap for long files (off by default, toggle
+  in the menu), quick actions above the keyboard
 - Find and replace, with regex support and match highlighting
 - Auto-indent, indent/outdent, comment toggle
 - Undo and redo, go to line, duplicate and delete line

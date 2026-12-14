@@ -105,6 +105,7 @@ public class MainActivity extends Activity {
     private final List<TextView> mutedLabels = new ArrayList<>();
 
     private boolean dark, wrap, lineNumbers, highlight, caseSensitive, regexFind;
+    private boolean showMinimap;
     private String pendingIndent;
     private int pendingIndentPos;
     private float fontSize;
@@ -155,6 +156,7 @@ public class MainActivity extends Activity {
         dark = !themeName.equals("light");
         wrap = prefs.getBoolean("wrap", true);
         lineNumbers = prefs.getBoolean("lineNumbers", true);
+        showMinimap = prefs.getBoolean("minimap", false);
         highlight = prefs.getBoolean("highlight", true);
         fontSize = prefs.getFloat("fontSize", 15f);
         buildUi();
@@ -364,7 +366,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT));
         minimap = new MinimapView(this);
         FrameLayout.LayoutParams minimapLp = new FrameLayout.LayoutParams(
-                dp(38), ViewGroup.LayoutParams.MATCH_PARENT);
+                dp(26), ViewGroup.LayoutParams.MATCH_PARENT);
         minimapLp.gravity = Gravity.END;
         minimap.setLayoutParams(minimapLp);
         minimap.setVisibility(View.GONE);
@@ -677,6 +679,7 @@ public class MainActivity extends Activity {
                 .putInt("accent", accentChoice)
                 .putBoolean("wrap", wrap)
                 .putBoolean("lineNumbers", lineNumbers)
+                .putBoolean("minimap", showMinimap)
                 .putBoolean("highlight", highlight)
                 .putFloat("fontSize", fontSize)
                 .apply();
@@ -908,9 +911,14 @@ public class MainActivity extends Activity {
     private void updateMinimap() {
         if (minimap == null || editor == null) return;
         int[] starts = editor.lineStarts();
-        boolean show = starts.length > 60
+        boolean show = showMinimap && starts.length > 120
                 && welcome.getVisibility() != View.VISIBLE;
         minimap.setVisibility(show ? View.VISIBLE : View.GONE);
+        int pad = show ? dp(30) : 0;
+        if (editorHolder.getPaddingRight() != pad) {
+            editorHolder.setPadding(0, 0, pad, 0);
+        }
+        minimap.setBackgroundColor((cSurface & 0x00FFFFFF) | 0xCC000000);
         if (!show) return;
         int[] lengths = new int[starts.length];
         CharSequence text = editor.getText();
@@ -1394,6 +1402,11 @@ public class MainActivity extends Activity {
             lineNumbers = on;
             applySettings();
         });
+        addToggleRow(list, R.drawable.ic_lines, "Minimap", showMinimap, on -> {
+            showMinimap = on;
+            applySettings();
+            updateMinimap();
+        });
         addToggleRow(list, R.drawable.ic_highlight, "Syntax highlighting", highlight,
                 on -> {
                     highlight = on;
@@ -1477,7 +1490,7 @@ public class MainActivity extends Activity {
 
     private void about() {
         new AlertDialog.Builder(this)
-                .setTitle("KodPad 1.1")
+                .setTitle("KodPad 1.2")
                 .setMessage("A tiny code & text editor.\n\n"
                         + "Edits any text/code file: .txt .md .html .css .js .json .php "
                         + ".java .kt .py .c .cpp .sh .xml .yml .toml .ini .log .csv .sql "
